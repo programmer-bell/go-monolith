@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log"
 	"log/slog"
 	"net/http"
 	"time"
@@ -58,12 +57,11 @@ func (lh ListingHandler) List(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, http.StatusInternalServerError, "Something went wrong", httpx.CodeInternalError)
 			return
 		}
-		lh.logger.Info("listing fetched", "total", len(listings))
 		listings = append(listings, l)
 	}
 
 	if err := rows.Err(); err != nil {
-		log.Printf("rows.Err: %v", err)
+		lh.logger.Error("listing rows error", "err", err)
 		httpx.Error(w, http.StatusInternalServerError, "Something went wrong", httpx.CodeInternalError)
 		return
 	}

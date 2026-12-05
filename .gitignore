@@ -4,4 +4,4 @@ bin
 
 .env
 
-migrate
+/migrate

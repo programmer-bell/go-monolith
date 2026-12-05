@@ -1,18 +1,30 @@
 # Go-Monolith
 
-A learning project focused on understanding how to build production-grade monolithic applications and their workflows.
+A learning project for building a production-grade monolithic classifieds marketplace API in Go.
 
-## Purpose
+## Run locally
 
-This project serves as a learning tool to explore:
-- Monolithic application architecture
-- Production-ready development practices
-- Workflow management in monolithic structures
-- Best practices for scalable monolith development
+1. Copy the environment template:
+   ```sh
+   cp .env.example .env
+   ```
+2. Start PostgreSQL:
+   ```sh
+   docker compose up -d postgres
+   ```
+3. Apply migrations:
+   ```sh
+   make migrate-up
+   ```
+4. Run the API:
+   ```sh
+   make run
+   ```
 
-## Learning Goals
+The API listens on `http://localhost:8080`.
 
-- Understand monolith fundamentals
-- Explore production-grade patterns
-- Learn deployment and operational workflows
-- Study code organization and maintainability
+## Tests
+
+```sh
+make test
+```
