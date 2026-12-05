@@ -15,6 +15,10 @@ type CreateRequest struct {
 	City        string `json:"city"`
 }
 
+type StatusRequest struct {
+	Status string `json:"status"`
+}
+
 type PatchRequest struct {
 	Title       *string `json:"title"`
 	Description *string `json:"description"`

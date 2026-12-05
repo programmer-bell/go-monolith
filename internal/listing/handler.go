@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/programmer-bell/go-monolith/internal/auth"
 	"github.com/programmer-bell/go-monolith/internal/httpx"
 )
 
@@ -57,11 +58,20 @@ func (h *Handler) handleValidation(w http.ResponseWriter, err error) {
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		httpx.Error(w, http.StatusUnauthorized, "authentication required", httpx.CodeUnauthenticated)
+		return
+	}
+	if !u.EmailVerified {
+		httpx.Error(w, http.StatusForbidden, "email is not verified", httpx.CodeForbidden)
+		return
+	}
 	var req CreateRequest
 	if !h.decode(w, r, &req) {
 		return
 	}
-	out, err := h.service.Create(r.Context(), req)
+	out, err := h.service.Create(r.Context(), req, u.ID)
 	if err != nil {
 		h.handleValidation(w, err)
 		return
@@ -90,6 +100,10 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusNotFound, "listing not found", httpx.CodeNotFound)
 		return
 	}
+	if errors.Is(err, ErrForbidden) {
+		httpx.Error(w, http.StatusForbidden, "you cannot delete this listing", httpx.CodeForbidden)
+		return
+	}
 	if err != nil {
 		h.logger.Error("get listing failed", "err", err)
 		httpx.Error(w, http.StatusInternalServerError, "something went wrong", httpx.CodeInternalError)
@@ -104,11 +118,16 @@ func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "invalid id", httpx.CodeInvalidID)
 		return
 	}
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		httpx.Error(w, http.StatusUnauthorized, "authentication required", httpx.CodeUnauthenticated)
+		return
+	}
 	var req PatchRequest
 	if !h.decode(w, r, &req) {
 		return
 	}
-	out, err := h.service.Patch(r.Context(), id, req)
+	out, err := h.service.Patch(r.Context(), id, req, u.ID, u.IsAdmin)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			httpx.Error(w, http.StatusNotFound, "listing not found", httpx.CodeNotFound)
@@ -116,6 +135,10 @@ func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, ErrConflict) {
 			httpx.Error(w, http.StatusConflict, "listing was modified", httpx.CodeConflict)
+			return
+		}
+		if errors.Is(err, ErrForbidden) {
+			httpx.Error(w, http.StatusForbidden, "you cannot modify this listing", httpx.CodeForbidden)
 			return
 		}
 		h.handleValidation(w, err)
@@ -130,7 +153,12 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "invalid id", httpx.CodeInvalidID)
 		return
 	}
-	err := h.service.Delete(r.Context(), id)
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		httpx.Error(w, http.StatusUnauthorized, "authentication required", httpx.CodeUnauthenticated)
+		return
+	}
+	err := h.service.Delete(r.Context(), id, u.ID, u.IsAdmin)
 	if errors.Is(err, ErrNotFound) {
 		httpx.Error(w, http.StatusNotFound, "listing not found", httpx.CodeNotFound)
 		return
@@ -141,6 +169,57 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) ChangeStatus(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		httpx.Error(w, http.StatusBadRequest, "invalid id", httpx.CodeInvalidID)
+		return
+	}
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		httpx.Error(w, http.StatusUnauthorized, "authentication required", httpx.CodeUnauthenticated)
+		return
+	}
+	var req StatusRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	out, err := h.service.ChangeStatus(r.Context(), id, req.Status, u.ID, u.IsAdmin)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Error(w, http.StatusNotFound, "listing not found", httpx.CodeNotFound)
+		return
+	}
+	if errors.Is(err, ErrForbidden) {
+		httpx.Error(w, http.StatusForbidden, "you cannot change this listing", httpx.CodeForbidden)
+		return
+	}
+	if errors.Is(err, ErrInvalidStatusMove) {
+		httpx.Error(w, http.StatusConflict, "invalid status move", httpx.CodeConflict)
+		return
+	}
+	if err != nil {
+		h.logger.Error("change listing status failed", "err", err)
+		httpx.Error(w, http.StatusInternalServerError, "something went wrong", httpx.CodeInternalError)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) MyListings(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		httpx.Error(w, http.StatusUnauthorized, "authentication required", httpx.CodeUnauthenticated)
+		return
+	}
+	items, err := h.service.MyListings(r.Context(), u.ID)
+	if err != nil {
+		h.logger.Error("list my listings failed", "err", err)
+		httpx.Error(w, http.StatusInternalServerError, "something went wrong", httpx.CodeInternalError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": ""})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

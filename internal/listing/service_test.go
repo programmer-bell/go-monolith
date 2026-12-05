@@ -10,7 +10,7 @@ type fakeRepository struct {
 	next     int64
 }
 
-func (r *fakeRepository) Create(ctx context.Context, req CreateRequest) (Listing, error) {
+func (r *fakeRepository) Create(ctx context.Context, req CreateRequest, ownerID string) (Listing, error) {
 	r.next++
 	l := Listing{ID: "00000000-0000-0000-0000-000000000001", Title: req.Title, Description: req.Description, Price: req.Price, City: req.City, Status: "active", Version: r.next}
 	r.listings[l.ID] = l
@@ -53,14 +53,53 @@ func (r *fakeRepository) SoftDelete(ctx context.Context, id string) error {
 	return nil
 }
 
+func (r *fakeRepository) UpdateStatus(ctx context.Context, id, status string) (Listing, error) {
+	l, ok := r.listings[id]
+	if !ok {
+		return Listing{}, ErrNotFound
+	}
+	l.Status = status
+	r.listings[id] = l
+	return l, nil
+}
+
+func (r *fakeRepository) ListByOwner(ctx context.Context, ownerID string) ([]Listing, error) {
+	items := make([]Listing, 0)
+	for _, l := range r.listings {
+		if l.OwnerID != nil && *l.OwnerID == ownerID {
+			items = append(items, l)
+		}
+	}
+	return items, nil
+}
+
 func TestServicePatchConflict(t *testing.T) {
+	owner := "owner"
 	repo := &fakeRepository{listings: map[string]Listing{
-		"00000000-0000-0000-0000-000000000001": {ID: "00000000-0000-0000-0000-000000000001", Title: "Phone", Description: "A good used phone", Price: 1000, City: "Delhi", Version: 2},
+		"00000000-0000-0000-0000-000000000001": {ID: "00000000-0000-0000-0000-000000000001", Title: "Phone", Description: "A good used phone", Price: 1000, City: "Delhi", Version: 2, OwnerID: &owner},
 	}, next: 2}
 	service := NewService(repo)
 	title := "New phone"
-	_, err := service.Patch(context.Background(), "00000000-0000-0000-0000-000000000001", PatchRequest{Title: &title, Version: 1})
+	_, err := service.Patch(context.Background(), "00000000-0000-0000-0000-000000000001", PatchRequest{Title: &title, Version: 1}, "owner", false)
 	if err != ErrConflict {
 		t.Fatalf("Patch() error = %v, want conflict", err)
+	}
+}
+
+func TestAllowedStatusMoves(t *testing.T) {
+	tests := []struct {
+		from, to string
+		allowed  bool
+	}{
+		{"active", "sold", true},
+		{"active", "archived", true},
+		{"archived", "active", true},
+		{"sold", "active", false},
+		{"archived", "sold", false},
+	}
+	for _, tt := range tests {
+		if got := allowedStatusMoves[tt.from][tt.to]; got != tt.allowed {
+			t.Errorf("%s -> %s = %v, want %v", tt.from, tt.to, got, tt.allowed)
+		}
 	}
 }

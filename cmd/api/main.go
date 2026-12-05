@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/programmer-bell/go-monolith/internal/auth"
 	"github.com/programmer-bell/go-monolith/internal/config"
 	"github.com/programmer-bell/go-monolith/internal/db"
 	"github.com/programmer-bell/go-monolith/internal/handlers"
@@ -36,14 +37,24 @@ func main() {
 	listingRepository := listing.NewPostgresRepository(db)
 	listingService := listing.NewService(listingRepository)
 	listingHandler := listing.NewHandler(listingService, logger)
+	authRepository := auth.NewPostgresRepository(db)
+	authService := auth.NewService(authRepository)
+	authHandler := auth.NewHandler(authService, authRepository, logger)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handlers.HealthzHandler)
-	mux.HandleFunc("POST /api/v1/listings", listingHandler.Create)
+	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
+	mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
+	mux.HandleFunc("POST /api/v1/auth/verify-email", authHandler.VerifyEmail)
+	mux.Handle("POST /api/v1/auth/logout", auth.Middleware(authRepository, http.HandlerFunc(authHandler.Logout)))
+	mux.Handle("GET /api/v1/me", auth.Middleware(authRepository, http.HandlerFunc(authHandler.Me)))
+	mux.Handle("POST /api/v1/listings", auth.Middleware(authRepository, http.HandlerFunc(listingHandler.Create)))
 	mux.HandleFunc("GET /api/v1/listings", listingHandler.List)
 	mux.HandleFunc("GET /api/v1/listings/{id}", listingHandler.Get)
-	mux.HandleFunc("PATCH /api/v1/listings/{id}", listingHandler.Patch)
-	mux.HandleFunc("DELETE /api/v1/listings/{id}", listingHandler.Delete)
+	mux.Handle("PATCH /api/v1/listings/{id}", auth.Middleware(authRepository, http.HandlerFunc(listingHandler.Patch)))
+	mux.Handle("DELETE /api/v1/listings/{id}", auth.Middleware(authRepository, http.HandlerFunc(listingHandler.Delete)))
+	mux.Handle("POST /api/v1/listings/{id}/status", auth.Middleware(authRepository, http.HandlerFunc(listingHandler.ChangeStatus)))
+	mux.Handle("GET /api/v1/me/listings", auth.Middleware(authRepository, http.HandlerFunc(listingHandler.MyListings)))
 
 	handler := middleware.RequestId(mux)
 	srv := http.Server{
