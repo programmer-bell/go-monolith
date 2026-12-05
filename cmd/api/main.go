@@ -18,6 +18,7 @@ import (
 	"github.com/programmer-bell/go-monolith/internal/db"
 	"github.com/programmer-bell/go-monolith/internal/favorite"
 	"github.com/programmer-bell/go-monolith/internal/handlers"
+	imagehandler "github.com/programmer-bell/go-monolith/internal/image"
 	"github.com/programmer-bell/go-monolith/internal/listing"
 	"github.com/programmer-bell/go-monolith/internal/middleware"
 )
@@ -49,6 +50,11 @@ func main() {
 	categoryHandler := listing.NewCategoryHandler(db)
 	favoriteHandler := favorite.NewHandler(db)
 	chatHandler := chat.NewHandler(db)
+	imageStorageRoot := os.Getenv("IMAGE_STORAGE_DIR")
+	if imageStorageRoot == "" {
+		imageStorageRoot = "./uploads"
+	}
+	imageHandler := imagehandler.NewHandler(db, imagehandler.NewLocalStorage(imageStorageRoot))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handlers.HealthzHandler)
@@ -73,6 +79,8 @@ func main() {
 	mux.Handle("GET /api/v1/conversations", auth.Middleware(authRepository, http.HandlerFunc(chatHandler.List)))
 	mux.Handle("GET /api/v1/conversations/{id}/messages", auth.Middleware(authRepository, http.HandlerFunc(chatHandler.Messages)))
 	mux.Handle("POST /api/v1/conversations/{id}/messages", auth.Middleware(authRepository, http.HandlerFunc(chatHandler.SendMessage)))
+	mux.Handle("POST /api/v1/listings/{id}/images", auth.Middleware(authRepository, http.HandlerFunc(imageHandler.Upload)))
+	mux.Handle("DELETE /api/v1/listings/{id}/images/{imageID}", auth.Middleware(authRepository, http.HandlerFunc(imageHandler.Delete)))
 
 	handler := middleware.RequestId(middleware.Duration(middleware.Recover(mux)))
 	srv := http.Server{

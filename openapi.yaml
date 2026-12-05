@@ -42,6 +42,21 @@ paths:
       responses:
         "200":
           description: Listing
+  /listings/{id}/images:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Upload a listing image
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: Image uploaded
 components:
   securitySchemes:
     bearerAuth:
