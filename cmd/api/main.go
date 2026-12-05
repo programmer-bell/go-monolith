@@ -11,6 +11,7 @@ import (
 	"github.com/programmer-bell/go-monolith/internal/config"
 	"github.com/programmer-bell/go-monolith/internal/db"
 	"github.com/programmer-bell/go-monolith/internal/handlers"
+	"github.com/programmer-bell/go-monolith/internal/listing"
 	"github.com/programmer-bell/go-monolith/internal/middleware"
 )
 
@@ -32,13 +33,17 @@ func main() {
 	fmt.Println("Database connected.")
 	fmt.Println("Starting olx server...")
 
-	lh := handlers.NewListingHandler(db, logger)
+	listingRepository := listing.NewPostgresRepository(db)
+	listingService := listing.NewService(listingRepository)
+	listingHandler := listing.NewHandler(listingService, logger)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handlers.HealthzHandler)
-	mux.HandleFunc("GET /listing", lh.List)
-	mux.HandleFunc("DELETE /listings/{id}", lh.Delete)
-	mux.HandleFunc("POST /listing", lh.Create)
+	mux.HandleFunc("POST /api/v1/listings", listingHandler.Create)
+	mux.HandleFunc("GET /api/v1/listings", listingHandler.List)
+	mux.HandleFunc("GET /api/v1/listings/{id}", listingHandler.Get)
+	mux.HandleFunc("PATCH /api/v1/listings/{id}", listingHandler.Patch)
+	mux.HandleFunc("DELETE /api/v1/listings/{id}", listingHandler.Delete)
 
 	handler := middleware.RequestId(mux)
 	srv := http.Server{

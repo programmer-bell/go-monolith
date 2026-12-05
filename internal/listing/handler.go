@@ -1,0 +1,150 @@
+package listing
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/google/uuid"
+	"github.com/programmer-bell/go-monolith/internal/httpx"
+)
+
+const maxBodyBytes = 1 << 20
+
+type Handler struct {
+	service *Service
+	logger  *slog.Logger
+}
+
+func NewHandler(service *Service, logger *slog.Logger) *Handler {
+	return &Handler{service: service, logger: logger}
+}
+
+func (h *Handler) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		var max *http.MaxBytesError
+		if errors.As(err, &max) {
+			httpx.Error(w, http.StatusRequestEntityTooLarge, "request body too large", httpx.CodeBodyTooLarge)
+			return false
+		}
+		httpx.Error(w, http.StatusBadRequest, "invalid body", httpx.CodeMalformedJson)
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		httpx.Error(w, http.StatusBadRequest, "invalid body", httpx.CodeMalformedJson)
+		return false
+	}
+	return true
+}
+
+func validID(id string) bool {
+	_, err := uuid.Parse(id)
+	return err == nil
+}
+
+func (h *Handler) handleValidation(w http.ResponseWriter, err error) {
+	var verr *ValidationError
+	if errors.As(err, &verr) {
+		httpx.ValidationError(w, http.StatusUnprocessableEntity, verr.Message, httpx.CodeValidationFailed, verr.Field)
+		return
+	}
+	httpx.Error(w, http.StatusInternalServerError, "something went wrong", httpx.CodeInternalError)
+}
+
+func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	var req CreateRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	out, err := h.service.Create(r.Context(), req)
+	if err != nil {
+		h.handleValidation(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.List(r.Context())
+	if err != nil {
+		h.logger.Error("list listings failed", "err", err)
+		httpx.Error(w, http.StatusInternalServerError, "something went wrong", httpx.CodeInternalError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": ""})
+}
+
+func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		httpx.Error(w, http.StatusBadRequest, "invalid id", httpx.CodeInvalidID)
+		return
+	}
+	out, err := h.service.Get(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Error(w, http.StatusNotFound, "listing not found", httpx.CodeNotFound)
+		return
+	}
+	if err != nil {
+		h.logger.Error("get listing failed", "err", err)
+		httpx.Error(w, http.StatusInternalServerError, "something went wrong", httpx.CodeInternalError)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		httpx.Error(w, http.StatusBadRequest, "invalid id", httpx.CodeInvalidID)
+		return
+	}
+	var req PatchRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	out, err := h.service.Patch(r.Context(), id, req)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			httpx.Error(w, http.StatusNotFound, "listing not found", httpx.CodeNotFound)
+			return
+		}
+		if errors.Is(err, ErrConflict) {
+			httpx.Error(w, http.StatusConflict, "listing was modified", httpx.CodeConflict)
+			return
+		}
+		h.handleValidation(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		httpx.Error(w, http.StatusBadRequest, "invalid id", httpx.CodeInvalidID)
+		return
+	}
+	err := h.service.Delete(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Error(w, http.StatusNotFound, "listing not found", httpx.CodeNotFound)
+		return
+	}
+	if err != nil {
+		h.logger.Error("delete listing failed", "err", err)
+		httpx.Error(w, http.StatusInternalServerError, "something went wrong", httpx.CodeInternalError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
