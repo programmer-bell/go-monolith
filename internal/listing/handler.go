@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/programmer-bell/go-monolith/internal/auth"
@@ -80,13 +81,24 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.List(r.Context())
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	filter := BrowseFilter{
+		Query:    r.URL.Query().Get("q"),
+		City:     r.URL.Query().Get("city"),
+		Category: r.URL.Query().Get("category"),
+		Sort:     r.URL.Query().Get("sort"),
+		Limit:    limit,
+		Cursor:   r.URL.Query().Get("cursor"),
+	}
+	filter.MinPrice, _ = strconv.ParseInt(r.URL.Query().Get("min_price"), 10, 64)
+	filter.MaxPrice, _ = strconv.ParseInt(r.URL.Query().Get("max_price"), 10, 64)
+	items, next, err := h.service.Browse(r.Context(), filter)
 	if err != nil {
 		h.logger.Error("list listings failed", "err", err)
 		httpx.Error(w, http.StatusInternalServerError, "something went wrong", httpx.CodeInternalError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": ""})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {

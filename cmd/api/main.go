@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/programmer-bell/go-monolith/internal/auth"
+	"github.com/programmer-bell/go-monolith/internal/chat"
 	"github.com/programmer-bell/go-monolith/internal/config"
 	"github.com/programmer-bell/go-monolith/internal/db"
+	"github.com/programmer-bell/go-monolith/internal/favorite"
 	"github.com/programmer-bell/go-monolith/internal/handlers"
 	"github.com/programmer-bell/go-monolith/internal/listing"
 	"github.com/programmer-bell/go-monolith/internal/middleware"
@@ -40,9 +42,13 @@ func main() {
 	authRepository := auth.NewPostgresRepository(db)
 	authService := auth.NewService(authRepository)
 	authHandler := auth.NewHandler(authService, authRepository, logger)
+	categoryHandler := listing.NewCategoryHandler(db)
+	favoriteHandler := favorite.NewHandler(db)
+	chatHandler := chat.NewHandler(db)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handlers.HealthzHandler)
+	mux.HandleFunc("GET /api/v1/categories", categoryHandler.List)
 	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
 	mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
 	mux.HandleFunc("POST /api/v1/auth/verify-email", authHandler.VerifyEmail)
@@ -55,6 +61,13 @@ func main() {
 	mux.Handle("DELETE /api/v1/listings/{id}", auth.Middleware(authRepository, http.HandlerFunc(listingHandler.Delete)))
 	mux.Handle("POST /api/v1/listings/{id}/status", auth.Middleware(authRepository, http.HandlerFunc(listingHandler.ChangeStatus)))
 	mux.Handle("GET /api/v1/me/listings", auth.Middleware(authRepository, http.HandlerFunc(listingHandler.MyListings)))
+	mux.Handle("PUT /api/v1/listings/{id}/favorite", auth.Middleware(authRepository, http.HandlerFunc(favoriteHandler.Put)))
+	mux.Handle("DELETE /api/v1/listings/{id}/favorite", auth.Middleware(authRepository, http.HandlerFunc(favoriteHandler.Delete)))
+	mux.Handle("GET /api/v1/me/favorites", auth.Middleware(authRepository, http.HandlerFunc(favoriteHandler.List)))
+	mux.Handle("POST /api/v1/listings/{id}/conversations", auth.Middleware(authRepository, http.HandlerFunc(chatHandler.CreateConversation)))
+	mux.Handle("GET /api/v1/conversations", auth.Middleware(authRepository, http.HandlerFunc(chatHandler.List)))
+	mux.Handle("GET /api/v1/conversations/{id}/messages", auth.Middleware(authRepository, http.HandlerFunc(chatHandler.Messages)))
+	mux.Handle("POST /api/v1/conversations/{id}/messages", auth.Middleware(authRepository, http.HandlerFunc(chatHandler.SendMessage)))
 
 	handler := middleware.RequestId(mux)
 	srv := http.Server{

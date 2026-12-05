@@ -24,6 +24,21 @@ func (s *Service) List(ctx context.Context) ([]Listing, error) {
 	return s.repo.List(ctx)
 }
 
+func (s *Service) Browse(ctx context.Context, filter BrowseFilter) ([]Listing, string, error) {
+	if filter.Limit < 1 {
+		filter.Limit = 20
+	}
+	if filter.Limit > 100 {
+		filter.Limit = 100
+	}
+	switch filter.Sort {
+	case "", "newest", "price_asc", "price_desc":
+	default:
+		filter.Sort = "newest"
+	}
+	return s.repo.Browse(ctx, filter)
+}
+
 func (s *Service) Get(ctx context.Context, id string) (Listing, error) {
 	return s.repo.Get(ctx, id)
 }

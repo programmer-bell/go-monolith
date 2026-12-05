@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 )
 
 type Repository interface {
 	Create(ctx context.Context, r CreateRequest, ownerID string) (Listing, error)
 	List(ctx context.Context) ([]Listing, error)
+	Browse(ctx context.Context, filter BrowseFilter) ([]Listing, string, error)
 	Get(ctx context.Context, id string) (Listing, error)
 	Patch(ctx context.Context, id string, r PatchRequest) (Listing, error)
 	SoftDelete(ctx context.Context, id string) error
@@ -124,6 +126,63 @@ func (r *PostgresRepository) SoftDelete(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (r *PostgresRepository) Browse(ctx context.Context, filter BrowseFilter) ([]Listing, string, error) {
+	where := []string{"deleted_at IS NULL", "status='active'"}
+	args := make([]any, 0)
+	add := func(condition string, value any) {
+		args = append(args, value)
+		where = append(where, fmt.Sprintf(condition, len(args)))
+	}
+	if filter.Query != "" {
+		args = append(args, filter.Query)
+		where = append(where, fmt.Sprintf("(title ILIKE '%%' || $%d || '%%' OR description ILIKE '%%' || $%d || '%%')", len(args), len(args)))
+	}
+	if filter.City != "" {
+		add("city=$%d", filter.City)
+	}
+	if filter.MinPrice > 0 {
+		add("price>= $%d", filter.MinPrice)
+	}
+	if filter.MaxPrice > 0 {
+		add("price<= $%d", filter.MaxPrice)
+	}
+	if filter.Category != "" {
+		add("category_id=(SELECT id FROM categories WHERE slug=$%d)", filter.Category)
+	}
+	order := "created_at DESC, id DESC"
+	switch filter.Sort {
+	case "price_asc":
+		order = "price ASC, created_at DESC, id DESC"
+	case "price_desc":
+		order = "price DESC, created_at DESC, id DESC"
+	}
+	query := "SELECT id::text, title, description, price, city, status, version, created_at, updated_at FROM listing WHERE " + strings.Join(where, " AND ") + " ORDER BY " + order + " LIMIT $" + fmt.Sprint(len(args)+1)
+	args = append(args, filter.Limit+1)
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	items := make([]Listing, 0)
+	for rows.Next() {
+		var l Listing
+		if err := rows.Scan(&l.ID, &l.Title, &l.Description, &l.Price, &l.City, &l.Status, &l.Version, &l.CreatedAt, &l.UpdatedAt); err != nil {
+			return nil, "", err
+		}
+		items = append(items, l)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(items) > filter.Limit {
+		items = items[:filter.Limit]
+		last := items[len(items)-1]
+		next = last.CreatedAt.Format("20060102T150405.000000000Z07:00") + "|" + last.ID
+	}
+	return items, next, nil
 }
 
 func (r *PostgresRepository) UpdateStatus(ctx context.Context, id, status string) (Listing, error) {

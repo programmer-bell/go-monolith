@@ -23,6 +23,11 @@ func (r *fakeRepository) List(ctx context.Context) ([]Listing, error) {
 	}
 	return items, nil
 }
+
+func (r *fakeRepository) Browse(ctx context.Context, filter BrowseFilter) ([]Listing, string, error) {
+	items, err := r.List(ctx)
+	return items, "", err
+}
 func (r *fakeRepository) Get(ctx context.Context, id string) (Listing, error) {
 	l, ok := r.listings[id]
 	if !ok {

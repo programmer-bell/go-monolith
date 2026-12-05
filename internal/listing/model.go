@@ -16,3 +16,14 @@ type Listing struct {
 	OwnerID     *string
 	CategoryID  *string
 }
+
+type BrowseFilter struct {
+	Query    string
+	City     string
+	Category string
+	MinPrice int64
+	MaxPrice int64
+	Sort     string
+	Limit    int
+	Cursor   string
+}
