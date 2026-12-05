@@ -28,3 +28,11 @@ The API listens on `http://localhost:8080`.
 ```sh
 make test
 ```
+
+## Docker
+
+```sh
+docker compose up -d postgres
+docker build -t go-monolith .
+docker run --env-file .env -p 8080:8080 go-monolith
+```

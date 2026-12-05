@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/programmer-bell/go-monolith/internal/auth"
@@ -48,6 +52,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handlers.HealthzHandler)
+	mux.HandleFunc("GET /readyz", handlers.ReadyzHandler(db))
 	mux.HandleFunc("GET /api/v1/categories", categoryHandler.List)
 	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
 	mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
@@ -69,7 +74,7 @@ func main() {
 	mux.Handle("GET /api/v1/conversations/{id}/messages", auth.Middleware(authRepository, http.HandlerFunc(chatHandler.Messages)))
 	mux.Handle("POST /api/v1/conversations/{id}/messages", auth.Middleware(authRepository, http.HandlerFunc(chatHandler.SendMessage)))
 
-	handler := middleware.RequestId(mux)
+	handler := middleware.RequestId(middleware.Duration(middleware.Recover(mux)))
 	srv := http.Server{
 		Addr:         ":" + cfg.Port,
 		Handler:      handler,
@@ -78,8 +83,20 @@ func main() {
 		IdleTimeout:  time.Second * 60,
 	}
 
-	log.Printf("Server is listenning %s", srv.Addr)
-	if err := srv.ListenAndServe(); err != nil {
-		log.Fatalf("Failed to start server: %v", err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		log.Printf("Server is listening %s", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Failed to start server: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Fatalf("server shutdown: %v", err)
 	}
 }
